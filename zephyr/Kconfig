@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 James Baldwin
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig MICROUTIL
+    bool "microUtil C++20 compatibility utilities"
+    default y
+    help
+      Enable include paths for microUtil. This header-only library does not
+      create a runtime object or depend on the Zephyr kernel.
+if MICROUTIL
+config MICROUTIL_ETL
+    bool "Expose ETL headers"
+    default y
+config MICROUTIL_MDSPAN
+    bool "Expose Kokkos MDSpan headers"
+    default y
+endif

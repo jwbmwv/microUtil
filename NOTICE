@@ -1,0 +1,9 @@
+microUtil
+Copyright 2026 James Baldwin
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+AI coding tools assisted with development.
+
+The numeric helpers draw on patterns from micrOSAL, microHAL and microLA.
+ETL (MIT) and Kokkos MDSpan (Apache-2.0 WITH LLVM-exception) are separate
+Git submodules. See docs/SOURCES.md for their origins and revisions.

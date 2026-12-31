@@ -1,0 +1,182 @@
+# SPDX-FileCopyrightText: 2026 James Baldwin
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format-check:
+    name: clang-format check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install clang-format
+        run: sudo apt-get update && sudo apt-get install -y clang-format-18
+      - name: Check formatting
+        run: CLANG_FORMAT=clang-format-18 ./scripts/format.sh --check
+
+  host:
+    name: Host tests (C++${{ matrix.standard }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        standard: [20, 23]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+      - name: Check standalone core headers
+        run: STANDARD=${{ matrix.standard }} ./scripts/check_headers.sh -Wconversion -Wsign-conversion -Wshadow -Wundef -Wdouble-promotion -Wcast-align
+      - name: Configure
+        run: >-
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          -DCMAKE_CXX_STANDARD=${{ matrix.standard }}
+          -DCMAKE_CXX_STANDARD_REQUIRED=ON
+          -DCMAKE_CXX_EXTENSIONS=OFF
+          -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          -DCMAKE_CXX_FLAGS="-Wall -Wextra -fno-exceptions -fno-rtti"
+          -DMICROUTIL_BUILD_TESTS=ON
+          -DMICROUTIL_WITH_ETL=ON
+          -DMICROUTIL_WITH_MDSPAN=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure --no-tests=error --timeout 60
+      - name: Install clang-tidy
+        run: sudo apt-get update && sudo apt-get install -y clang-tidy-18
+      - name: Check public headers and tests
+        run: >-
+          TIDY_JOBS=$(nproc) CLANG_TIDY=clang-tidy-18 BUILD_DIR=build
+          ./scripts/tidy.sh --warnings-as-errors='*'
+
+  documentation:
+    name: Doxygen API reference
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Doxygen and Graphviz
+        run: sudo apt-get update && sudo apt-get install -y doxygen graphviz
+      - run: ./scripts/generate_docs.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microUtil-api
+          path: docs/doxygen/html/
+          if-no-files-found: error
+
+  sanitizers:
+    name: Clang sanitizers (ETL ${{ matrix.etl }}, MDSpan ${{ matrix.mdspan }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        etl: ['ON', 'OFF']
+        mdspan: ['ON', 'OFF']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+      - name: Configure
+        run: >-
+          cmake -B build -DCMAKE_CXX_COMPILER=clang++-18
+          -DCMAKE_CXX_STANDARD=23 -DCMAKE_CXX_EXTENSIONS=OFF
+          -DMICROUTIL_WITH_ETL=${{ matrix.etl }}
+          -DMICROUTIL_WITH_MDSPAN=${{ matrix.mdspan }}
+          -DCMAKE_CXX_FLAGS="-Wall -Wextra -Werror -fno-exceptions -fno-rtti -fsanitize=address,undefined -fno-sanitize-recover=all"
+      - run: cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure --no-tests=error
+
+  cortex-m:
+    name: Cortex-M compilation and measurements
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libstdc++-arm-none-eabi-dev libnewlib-dev qemu-system-arm
+      - run: ./scripts/check_architectures.sh arm
+      - run: ./scripts/measure_targets.sh
+      - run: ./scripts/check_codegen.sh
+
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+      - run: ./scripts/check_package.sh
+      - run: sudo apt-get update && sudo apt-get install -y g++-multilib
+      - name: Run 32-bit core contracts
+        run: |
+          cmake -B build -DCMAKE_CXX_FLAGS=-m32 -DMICROUTIL_WITH_ETL=OFF -DMICROUTIL_WITH_MDSPAN=OFF
+          cmake --build build --parallel
+          ctest --test-dir build --no-tests=error --output-on-failure
+
+  zephyr:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Zephyr and the Arm SDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build gperf device-tree-compiler qemu-system-arm
+          python3 -m pip install west
+          west init -m https://github.com/zephyrproject-rtos/zephyr --mr v4.4.0 "$RUNNER_TEMP/ws"
+          cd "$RUNNER_TEMP/ws"
+          west update --narrow -o=--depth=1 cmsis cmsis_6 hal_ti
+          python3 -m pip install -r zephyr/scripts/requirements-base.txt
+          wget -q https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v1.0.1/zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz
+          tar xf zephyr-sdk-1.0.1_linux-x86_64_minimal.tar.xz
+          cd zephyr-sdk-1.0.1
+          ./setup.sh -t arm-zephyr-eabi -t riscv64-zephyr-elf -c
+      - name: Check RISC-V freestanding targets
+        run: |
+          export RISCV_CXX="$(find "$RUNNER_TEMP/ws/zephyr-sdk-1.0.1" -name riscv64-zephyr-elf-g++ -print -quit)"
+          test -x "$RISCV_CXX"
+          ./scripts/check_architectures.sh riscv
+      - name: Build and execute the Cortex-M3 application
+        run: |
+          cd "$RUNNER_TEMP/ws"
+          export ZEPHYR_SDK_INSTALL_DIR="$PWD/zephyr-sdk-1.0.1"
+          west build --no-sysbuild -b qemu_cortex_m3 "$GITHUB_WORKSPACE/tests/zephyr"
+          "$GITHUB_WORKSPACE/scripts/run_qemu.sh" "$PWD/build/zephyr/zephyr.elf"
+
+  dispatch:
+    name: C++20, C++23 and C++26 standard library dispatch
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y clang-20 libc++-20-dev libc++abi-20-dev
+      - run: CXX=clang++-20 ./scripts/check_dispatch.sh
+
+  release:
+    name: Verify version, pins and distribution
+    needs: [format-check, host, documentation, sanitizers, cortex-m, package, zephyr, dispatch]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: true
+      - name: Build and verify release archive
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            ./scripts/package_release.sh "$GITHUB_REF_NAME"
+          else
+            ./scripts/package_release.sh
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microUtil-distribution
+          path: build/artifacts/
+          if-no-files-found: error

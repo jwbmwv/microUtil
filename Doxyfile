@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 James Baldwin
+# SPDX-License-Identifier: Apache-2.0
+
+PROJECT_NAME           = microUtil
+OUTPUT_DIRECTORY       = docs/doxygen
+INPUT                  = include/microutil docs/API.md examples
+USE_MDFILE_AS_MAINPAGE = docs/API.md
+FILE_PATTERNS          = *.hpp *.md *.cpp
+EXTRACT_ALL            = YES
+EXCLUDE_SYMBOLS        = microutil::detail*
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HAVE_DOT               = YES
+QUIET                  = YES
+WARN_AS_ERROR          = FAIL_ON_WARNINGS
+SOURCE_BROWSER         = YES

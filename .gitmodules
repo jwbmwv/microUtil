@@ -1,0 +1,6 @@
+[submodule "external/etl"]
+    path = external/etl
+    url = https://github.com/ETLCPP/etl.git
+[submodule "external/mdspan"]
+    path = external/mdspan
+    url = https://github.com/kokkos/mdspan.git

@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 James Baldwin
+# SPDX-License-Identifier: Apache-2.0
+
+name: Downstream compatibility
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        repository: [micrOSAL, microHAL, microLA]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: jwbmwv/${{ matrix.repository }}
+          ref: main
+          path: downstream
+          persist-credentials: false
+      - name: Install candidate microUtil core
+        run: |
+          prefix="$RUNNER_TEMP/microutil"
+          cmake -S . -B "$RUNNER_TEMP/microutil-build" \
+            -DMICROUTIL_BUILD_TESTS=OFF -DMICROUTIL_WITH_ETL=OFF -DMICROUTIL_WITH_MDSPAN=OFF
+          cmake --install "$RUNNER_TEMP/microutil-build" --prefix "$prefix"
+          echo "CMAKE_PREFIX_PATH=$prefix" >> "$GITHUB_ENV"
+          echo "CPLUS_INCLUDE_PATH=$prefix/include" >> "$GITHUB_ENV"
+      - name: Build and test downstream
+        working-directory: downstream
+        run: |
+          cmake --preset host-debug
+          cmake --build --preset host-debug --parallel 2
+          ctest --preset host-debug

@@ -1,0 +1,5 @@
+build/
+.vscode/
+graphify-out/
+__pycache__/
+docs/doxygen/
